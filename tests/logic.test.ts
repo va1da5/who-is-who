@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseMobi, readZip } from '../src/book.ts'
-import { chunkText, mergeEntities, type Entity } from '../src/ai.ts'
+import { chunkText, extractChunk, mergeEntities, type Entity } from '../src/ai.ts'
 import { buildSource, lookupForms } from '../src/dict.ts'
 
 const KG = new URL('../../kindlegen-go/', import.meta.url).pathname
@@ -49,6 +49,19 @@ test('mergeEntities matches by alias and keeps the first description', () => {
   assert.equal(known[0].description, 'A hobbit of the Shire.')
 })
 
+test('extractChunk requests and returns every kind', async (t) => {
+  const e = (name: string) => [{ name, aliases: [], description: '', traits: [] }]
+  const reply = { characters: e('Frodo'), locations: e('Shire'), species: e('hobbit'), items: e('Sting'), lore: e('Istari') }
+  let request: any
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    request = JSON.parse(init.body as string)
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] })
+  })
+  const found = await extractChunk({ baseUrl: 'http://x', apiKey: '', model: 'm' }, 'text', [], 'en', new AbortController().signal)
+  assert.deepEqual(found.map((f) => `${f.kind}:${f.name}`), ['character:Frodo', 'location:Shire', 'species:hobbit', 'item:Sting', 'lore:Istari'])
+  assert.deepEqual(request.response_format.json_schema.schema.required, Object.keys(reply))
+})
+
 test('lookupForms adds name parts but skips titles and particles', () => {
   assert.deepEqual(lookupForms(ent('Mr. Ludwig van Beethoven')).sort(), ['Beethoven', 'Ludwig', 'Mr. Ludwig van Beethoven'])
 })
@@ -58,11 +71,13 @@ test('buildSource output builds with kindlegen-go without warnings', () => {
     ent('Frodo Baggins', ['Frodo'], ['hobbit'], 'A hobbit <of> the "Shire" & more.'),
     ent('Bilbo Baggins', ['Bilbo'], [], 'Frodo’s older cousin.'),
     { kind: 'location', name: 'Bag End', aliases: [], traits: [], description: 'A hobbit-hole.' } as Entity,
+    { kind: 'species', name: 'hobbit', aliases: ['hobbits'], traits: [], description: 'Small folk.' } as Entity,
   ]
   const { opf, html } = buildSource(entities, 'Test Book', 'lt-LT')
   assert.match(opf, /<DictionaryInLanguage>lt</)
   // "Baggins" is shared, so it gets its own entry listing both hobbits.
   assert.match(html, /<idx:orth value="Baggins">.*Frodo Baggins.*<hr\/>.*Bilbo Baggins/)
+  assert.match(html, /<idx:orth value="hobbits">.*<i>\(species\)<\/i>/)
   const dir = mkdtempSync(join(tmpdir(), 'dict-'))
   writeFileSync(join(dir, 'dict.opf'), opf)
   writeFileSync(join(dir, 'content.html'), html)

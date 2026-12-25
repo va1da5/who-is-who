@@ -64,7 +64,7 @@ function possessives(f: string): string[] {
 
 function entityHtml(e: Entity): string {
   const parts = [
-    `<b>${esc(e.name)}</b> <i>(${e.kind === "character" ? "character" : "location"})</i>`,
+    `<b>${esc(e.name)}</b> <i>(${e.kind})</i>`,
   ];
   if (e.description) parts.push(`<p>${esc(e.description)}</p>`);
   if (e.traits.length) parts.push(`<p>${e.traits.map(esc).join(" · ")}</p>`);
@@ -118,7 +118,7 @@ ${entries.join("\n<hr/>\n")}
 <package unique-identifier="uid" version="2.0" xmlns="http://www.idpf.org/2007/opf">
 <metadata><dc-metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:Identifier id="uid">characters-${Date.now()}</dc:Identifier>
-<dc:Title>${esc(title)} — Characters &amp; Places</dc:Title>
+<dc:Title>${esc(title)} — Glossary</dc:Title>
 <dc:Language>${lang}</dc:Language>
 <dc:Creator>Who's Who</dc:Creator>
 </dc-metadata><x-metadata>

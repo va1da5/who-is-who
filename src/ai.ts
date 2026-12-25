@@ -1,7 +1,12 @@
-// Character/location extraction through any OpenAI-compatible chat completions API.
+// Glossary extraction (characters, places, species, items, lore) through any OpenAI-compatible chat completions API.
+
+// Entity kind -> its list's key in the AI reply.
+const REPLY_KEYS = { character: 'characters', location: 'locations', species: 'species', item: 'items', lore: 'lore' } as const
+type Kind = keyof typeof REPLY_KEYS
+type Reply = Partial<Record<(typeof REPLY_KEYS)[Kind], Partial<Entity>[]>>
 
 export interface Entity {
-  kind: 'character' | 'location'
+  kind: Kind
   name: string
   aliases: string[]
   description: string
@@ -31,7 +36,8 @@ export function chunkText(text: string, maxChars: number): string[] {
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 
-const MAX_TRAITS = 8
+// Roomy enough that looks mentioned in later chunks still fit beside earlier traits.
+const MAX_TRAITS = 12
 
 // Merges newly extracted entities into the known list, matching on name or any alias.
 export function mergeEntities(known: Entity[], found: Entity[]): Entity[] {
@@ -55,21 +61,35 @@ export function mergeEntities(known: Entity[], found: Entity[]): Entity[] {
 
 function systemPrompt(language: string) {
   return `You build a spoiler-free "who's who" glossary for readers of a novel. You get one excerpt of the book at a time.
-Extract the named CHARACTERS and named LOCATIONS (places, buildings, cities, ships, realms) that appear in the excerpt.
+Extract what a reader may need reminding of from the excerpt, each entity in exactly one category:
+- "characters": named people and other individuals, including named animals.
+- "locations": named places, buildings, cities, ships, realms.
+- "species": species, races, peoples, creatures and plants that are invented or have a special meaning in this book. Skip ordinary ones (humans, dogs, oaks).
+- "items": unique or significant objects: named weapons, artifacts, relics, books, potions, devices. Skip everyday objects.
+- "lore": anything else specific to the book's world: organizations, houses, religions, ranks, magic, technology, historical events, legends, customs, invented words. Skip terms an ordinary dictionary explains.
+Leave a category empty if the excerpt has nothing for it; realistic novels often have no species or lore.
 
 STRICT NO-SPOILER RULES:
-- Describe each entity only as the reader first meets it: identity, role, occupation, relationships, appearance, personality.
+- Describe each entity only as the reader first meets it: identity, role, occupation, relationships, appearance, personality; for species, items and lore, what it is and what it is commonly known for at that point.
+- If an object's true nature, power or owner is revealed later, describe only what is known when it first appears.
 - Never mention deaths, betrayals, twists, secret identities, revelations, fates, outcomes or anything that happens later in the plot.
 - Traits are short, stable facts (e.g. "red-haired", "Anna's older brother", "ship's cook"), never events.
 
+CHARACTERS' LOOKS (readers rely on these to picture who is who):
+- Whenever the excerpt describes a character's looks, record them: age, build, height, hair, eyes, skin, face, scars or other distinguishing marks, typical clothing, voice, mannerisms.
+- Put the most recognizable feature in the description and each other one in its own trait, looks before other traits.
+- For a KNOWN character, add looks the excerpt newly describes as traits.
+- Use only what the text states; never guess looks or fill them in from films or your own knowledge of the book.
+- Leave out changes to a character's looks caused by the plot (new injuries, transformations, ageing) and any disguise that gives away who someone is.
+
 Other rules:
 - Skip unnamed or trivial mentions (e.g. "the waiter"). Real-world famous places mentioned only in passing can be skipped.
-- "aliases" are other names, nicknames, surnames or titles used for the same entity, spelled exactly as in the text.
-- If an entity is in the KNOWN list, use exactly its known name; include it only if the excerpt adds new aliases or new non-spoiler traits.
+- "aliases" are other names, nicknames, surnames or titles used for the same entity, spelled exactly as in the text. For species and other common nouns, use the singular as the name and add the plural and other forms found in the text as aliases.
+- If an entity is in the KNOWN list, use exactly its known name and category; include it only if the excerpt adds new aliases or new non-spoiler traits.
 - Write descriptions and traits in the book's language (${language || 'same as the excerpt'}). Description: 1-2 sentences.
 
 Reply with JSON only, in this shape:
-{"characters":[{"name":"","aliases":[],"description":"","traits":[]}],"locations":[{"name":"","aliases":[],"description":"","traits":[]}]}`
+{${Object.values(REPLY_KEYS).map((k) => `"${k}":[{"name":"","aliases":[],"description":"","traits":[]}]`).join(',')}}`
 }
 
 const strings = { type: 'array', items: { type: 'string' } }
@@ -88,8 +108,8 @@ const RESPONSE_FORMATS = [
       strict: true,
       schema: {
         type: 'object',
-        properties: { characters: { type: 'array', items: entitySchema }, locations: { type: 'array', items: entitySchema } },
-        required: ['characters', 'locations'],
+        properties: Object.fromEntries(Object.values(REPLY_KEYS).map((k) => [k, { type: 'array', items: entitySchema }])),
+        required: Object.values(REPLY_KEYS),
         additionalProperties: false,
       },
     },
@@ -98,7 +118,7 @@ const RESPONSE_FORMATS = [
   undefined,
 ]
 
-function parseJson(s: string): { characters?: Partial<Entity>[]; locations?: Partial<Entity>[] } {
+function parseJson(s: string): Reply {
   const start = s.indexOf('{'), end = s.lastIndexOf('}')
   if (start < 0 || end < start) throw new Error('AI reply contained no JSON: ' + s.slice(0, 200))
   return JSON.parse(s.slice(start, end + 1))
@@ -168,11 +188,11 @@ async function chat(s: AiSettings, messages: object[], signal: AbortSignal): Pro
 export async function extractChunk(
   s: AiSettings, chunk: string, known: Entity[], language: string, signal: AbortSignal,
 ): Promise<Entity[]> {
-  const knownList = known.map((e) => `${e.kind}: ${e.name}${e.aliases.length ? ` (${e.aliases.join(', ')})` : ''}`).join('\n')
+  const knownList = known.map((e) => `${REPLY_KEYS[e.kind]}: ${e.name}${e.aliases.length ? ` (${e.aliases.join(', ')})` : ''}`).join('\n')
   const reply = await chat(s, [
     { role: 'system', content: systemPrompt(language) },
     { role: 'user', content: `KNOWN:\n${knownList || '(none yet)'}\n\nEXCERPT:\n${chunk}` },
   ], signal)
   const json = parseJson(reply)
-  return [...toEntities(json.characters, 'character'), ...toEntities(json.locations, 'location')]
+  return (Object.keys(REPLY_KEYS) as Kind[]).flatMap((kind) => toEntities(json[REPLY_KEYS[kind]], kind))
 }

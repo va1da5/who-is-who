@@ -43,6 +43,15 @@ function download(data: BlobPart, name: string, type: string) {
 const keyFor = (text: string, chunkChars: number) =>
   `progress:${text.length}|${text.slice(0, 100)}|${chunkChars}`;
 
+// Review sections, in display order: heading and the noun on the "Add" button.
+const SECTIONS: [Entity["kind"], string, string][] = [
+  ["character", "Characters", "character"],
+  ["location", "Places", "place"],
+  ["species", "Species", "species"],
+  ["item", "Items", "item"],
+  ["lore", "Lore", "lore"],
+];
+
 // editingIdx value for the form that adds a new entity.
 const NEW = -1;
 
@@ -262,7 +271,7 @@ export default function App() {
       const { mobi, warnings } = await buildMobi(src);
       download(
         mobi as BlobPart,
-        `${safeName(book.title)} - characters.mobi`,
+        `${safeName(book.title)} - glossary.mobi`,
         "application/x-mobipocket-ebook",
       );
       setStatus(
@@ -344,8 +353,8 @@ export default function App() {
         <h1>Who's Who</h1>
         <p>
           Turn the book you're reading into a Kindle dictionary of its
-          characters and places. Highlight a name on your Kindle to get a
-          spoiler-free reminder of who or what it is.
+          characters, places, species, items and lore. Highlight a name or term
+          on your Kindle to get a spoiler-free reminder of who or what it is.
         </p>
       </header>
 
@@ -535,7 +544,7 @@ export default function App() {
 
       {book && (
         <section className="card">
-          <h2>2. Find characters &amp; places</h2>
+          <h2>2. Find characters, places &amp; lore</h2>
           <div className="row">
             {!running && !done && (
               <button onClick={run}>
@@ -589,7 +598,7 @@ export default function App() {
               onClick={() =>
                 download(
                   JSON.stringify(progress.entities, null, 2),
-                  `${safeName(book.title)} - characters.json`,
+                  `${safeName(book.title)} - glossary.json`,
                   "application/json",
                 )
               }
@@ -599,14 +608,13 @@ export default function App() {
           </div>
           <p className="hint">
             Copy the .mobi to your Kindle's <code>documents/dictionaries</code>{" "}
-            folder over USB. Then long-press a name in the book, tap the
+            folder over USB. Then long-press a name or term in the book, tap the
             dictionary name in the pop-up and choose this one.
           </p>
-          {(["character", "location"] as const).map((kind) => (
+          {SECTIONS.map(([kind, heading, noun]) => (
             <div key={kind}>
               <h3>
-                {kind === "character" ? "Characters" : "Places"} (
-                {list.filter((x) => x.e.kind === kind).length})
+                {heading} ({list.filter((x) => x.e.kind === kind).length})
               </h3>
               <ul className="entities">
                 {list
@@ -679,7 +687,7 @@ export default function App() {
                     });
                   }}
                 >
-                  + Add {kind === "character" ? "character" : "place"}
+                  + Add {noun}
                 </button>
               )}
             </div>
